@@ -1,6 +1,8 @@
 # userscript-baserow-paste
 
-Paste a spreadsheet range into a Baserow grid with single-select and multiple-select columns. This unofficial userscript matches labels to existing options and preserves web links in rich long text. It works across tables without a list of field IDs or an API token.
+Paste a spreadsheet range into a Baserow grid with single-select and multiple-select columns. This unofficial userscript matches labels to existing options and preserves web links in rich long text. It works across tables without a list of field IDs or a separately configured API token.
+
+**Version 1.6.0 uses one ordinary paste.** Baserow resolves linked records. The script makes no API calls, keeps no linked-record cache and never replays a paste.
 
 **Try it on empty rows first.** A successful paste overwrites destination cells. An empty source cell clears the corresponding value, including a select field. The script does not back up your data.
 
@@ -34,52 +36,67 @@ Ride	Draft	大阪	Evening
 
 Copy A1:D2. In Baserow, **single-click the first empty Name cell** and paste normally. Leave the cell editor closed. Check that the first row has two city tags and two working links. Try copying only B1:C2 and pasting into a fresh Status cell to check the column offset.
 
-Use plain labels without extra quoting. Matching is case-sensitive and ignores surrounding whitespace in the input. For multiple selects, separate labels with ASCII commas. The script never creates options. If a label is missing or ambiguous, the error identifies the spreadsheet row relative to the copied range, starting at 1.
+### Labels containing commas or quotes
 
-## What works
+For single-select fields, enter the exact option name, including any comma. For multiple-select fields, separate labels with ASCII commas. Put double quotes around a label containing a comma or double quote. Double each literal quote inside a quoted label. Matching is case-sensitive. Spaces around separators are ignored.
 
-| Source | Behaviour |
+| Spreadsheet cell contents | Result |
 | --- | --- |
-| Google Sheets | Reads text and spreadsheet HTML. Converts HTTP(S) links, including multiple links in one rich cell, to Markdown. Literal Markdown also works. |
-| Excel | Uses the tab-separated text for values. Reads HTML links when available. Keep multiple links as literal Markdown for a reliable round trip. |
-| Plain TSV | Tries tab-separated or multi-row text even if the browser omits the source application. Quoted tabs, line breaks and doubled quotes are supported. |
-| Baserow | Gives a matching native rich clipboard entry priority for unmarked pastes. Other applications can produce identical text, so source detection is heuristic. |
+| `Tokyo,"Osaka, Japan",京都` | Three labels, including `Osaka, Japan` |
+| `"A ""live"" show",B` | Two labels, including `A "live" show` |
+| `東京、大阪,京都` | Two labels. Japanese 、 stays inside the first label. |
 
-The script targets grid views on **baserow.io**. It resolves the starting column and visible order on every paste. For self-hosting, change the metadata `@match` to your exact HTTPS origin and grant the extension access. The instance must expose the same table URL pattern and frontend internals. Self-hosting is unverified.
+Enter the examples directly in a spreadsheet cell. The spreadsheet handles the outer layer of TSV escaping when copying a range. For example, the first cell may appear as `"Tokyo,""Osaka, Japan"",京都"` in a clipboard dump. Do not add that outer layer yourself.
 
-The workaround handles ranges containing a select or long-text field. They may also include single-line text and numbers. It leaves ranges containing only ordinary text and numbers to Baserow. Numbers retain clipboard formatting and Baserow handles conversion. Check decimals and dates separately. Dates, linked rows, formulas, files and other unsupported field types in a handled range cause cancellation.
+The script never creates options. If a label is missing or ambiguous, the error identifies the spreadsheet row relative to the copied range, starting at 1.
 
-## Limits and recovery
+Matching uses the exact Unicode sequence after trimming unquoted labels. Visually similar emoji may differ. Unknown, ambiguous or repeated select options cancel the paste before the script writes to the clipboard cache. The script never creates options.
 
-- Use a rectangular range and one destination cell. Merged HTML cells, inconsistent dimensions, out-of-bounds columns and unknown or repeated options cancel the intercepted paste. Plain text cannot identify merged cells.
-- Commas within multiple-select option names are ambiguous. The script rejects comma-separated input if that field has any comma-containing option. Whitespace-only select input also cancels.
-- Rich text support focuses on links. Fonts, colours, images and other formatting are not mapped. Avoid mixing literal Markdown links and native hyperlinks in one cell. Plain text cannot recover missing URL destinations.
-- Plain TSV from another app can trigger the script. Single plain-text cells without a spreadsheet marker normally pass through. If the script does not run, Baserow's own paste behaviour applies and can clear select values.
-- If a paste fails, stop and check the destination before retrying. Confirm the selected cell, column order, pre-existing labels and extension permissions. Reload after switching versions. If the script reports stale table data, wait for loading to finish.
-- Very large ranges can hit browser storage limits. Try smaller batches. Baserow may still reject or partially apply a paste after the script accepts it.
+## Field handling
 
-## How it works and what it stores
+| Destination | Behaviour |
+| --- | --- |
+| Single select, multiple select | Resolve labels to typed options using the current field definitions. Blank cells clear the selection. |
+| Rich long text | Convert HTML web links to Markdown and retain literal Markdown. Several links per cell are supported. |
+| Link to table | Pass the cell text through to Baserow, including the list's internal quoting. Baserow resolves the relationships. |
+| Formula, lookup and other read-only fields | Preserve the column position. Baserow decides which cells to skip or recalculate. |
+| Other fields | Leave interpretation of the text to Baserow, including dates, numbers and checkboxes. |
 
-The original symptom was a mixed paste that populated text fields but cleared existing selects. See the [Google Sheets report](https://community.baserow.io/t/issue-with-pasting-data-into-single-select-field-in-baserow/10126), [Excel discussion](https://community.baserow.io/t/cant-paste-into-single-select-column/10672) and [Baserow issue 3733](https://gitlab.com/baserow/baserow/-/issues/3733).
+**Keep every visible column represented in the copied rectangle**, including read-only columns. A range can start on a formula. Select the top-left destination cell once. Do not select a range or enter edit mode.
 
-On a paste event, the script reads the spreadsheet clipboard and the active grid's Vuex state. It prepares the typed values Baserow normally creates for an internal copy. It writes the original clipboard text and a typed matrix into `localStorage["baserow.clipboardData"]`, then lets Baserow handle the paste and save it normally. It does not change your system clipboard or issue network requests.
+For linked records use the same text you would paste directly into Baserow. No initial Baserow copy is required. The script does not check for missing or duplicate linked names, enforce view membership or control link order. Verify important relationships after saving. A blank linked cell may clear relationships.
 
-**Privacy and timing:** local storage is shared across tabs and scripts on the same origin. Version 1.3 schedules restoration of the previous entry after one second and checks for changes first. A closed tab, interrupted timer or browser error can leave pasted content in storage. Avoid simultaneous pastes in multiple tabs. The script depends on private Vuex getters, event timing and the clipboard schema. A Baserow update may break it.
+## Compatibility and troubleshooting
 
-## Verification and contributions
+- Google Sheets provides an HTML table and plain text. Excel may provide plain text alone. Keep literal Markdown when the source application cannot preserve multiple hyperlink destinations.
+- The script handles rectangular ranges. It checks for mismatched dimensions and rejects merged HTML cells. Plain text cannot identify merges. Tabular text from other applications may also trigger it.
+- Only HTTP and HTTPS links are converted. Fonts, colours and embedded media are outside scope. Avoid mixing Markdown links with native links in one cell.
+- If select values disappear, confirm the extension and the script are enabled, then reload the Baserow tab. Check spelling, emoji variation selectors and visible column order. Try a small range in empty rows.
+- The default site is `https://baserow.io`. For a self-hosted instance, change the userscript's `@match` to the exact HTTPS origin and grant access. This requires compatible grid routes and frontend internals and has not been verified.
+- Baserow handles the actual write. The script cannot guarantee an atomic update or recover overwritten data.
 
-An earlier version worked in a live Google Sheets → Baserow session using Violentmonkey. Version 1.3 has been tested against clipboard samples and a simulated grid. Live verification of this release, including Excel, is still needed.
+## How it works
 
-Run the suite with Node.js 22 or 24 from the project root. No package installation is needed.
+On paste, the script reads the current visible field order and selection from Baserow's Vuex store. It builds a typed clipboard matrix for writable selects and rich long text, with plain strings in all other positions. It leaves the original clipboard text intact. If no field needs conversion, it skips writing the matrix.
+
+The normal Baserow paste handler reads the temporary matrix from `localStorage["baserow.clipboardData"]`. The script schedules restoration of the previous entry after one second and checks that the value has not changed first. This cleanup timer never triggers a paste or a database write.
+
+**Privacy:** Local storage is shared across tabs on the same origin. Closing a tab or interrupting cleanup can leave pasted data there. Avoid simultaneous pastes across tabs. The script does not change your system clipboard, read credentials or make network requests. Baserow itself communicates with its server as usual.
+
+The workaround depends on private frontend internals and may need updating after Baserow releases. Background discussions include the [Google Sheets report](https://community.baserow.io/t/issue-with-pasting-data-into-single-select-field-in-baserow/10126), [Excel report](https://community.baserow.io/t/cant-paste-into-single-select-column/10672) and [issue 3733](https://gitlab.com/baserow/baserow/-/issues/3733).
+
+## Testing and contributions
+
+The simplified script was verified in a live Google Sheets to Baserow paste with Violentmonkey across 18 columns, including a read-only primary formula, an emoji single select and linked records. Excel clipboard samples have been tested in simulation. Live Excel and Tampermonkey testing remain open.
+
+Run from the repository root with Node.js 22 or 24. No package installation is needed.
 
 ```sh
 node --check Sheets-to-Baserow.user.js
 node --test
 ```
 
-The tests run the distributed userscript in a simulated page with synthetic cells. They do not exercise a browser's HTML parser or Baserow's final write. See [the review and manual test plan](REVIEW.md) before releasing changes.
-
-For bug reports, include your browser, userscript manager, source application, field types, a small fictional example and expected versus actual results. **Do not attach raw clipboard dumps**. They can expose private spreadsheet content, file paths, URLs and workbook metadata.
+The tests use a simulated grid and synthetic cells. See [REVIEW.md](REVIEW.md) for the browser checklist. For bug reports, include a fictional example, field types and order, browser, userscript manager, and expected versus actual results. Keep raw clipboard dumps private because they may contain file paths, URLs and workbook metadata.
 
 ## Licence
 
